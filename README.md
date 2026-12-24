@@ -49,9 +49,10 @@ Wenn Ihre Pläne zunächst als `.dwg` auf einem Mac mit **AutoCAD LT 2024 für M
 ./dwg2dxf-macos.sh --verify "/Pfad/zu/DWG-Ordner"
 ```
 
+- **Umlaut- & leerzeichensicher:** AutoCADs `.scr`-Parser verträgt auf macOS oft keine UTF-8-Umlaute (`ä/ö/ü/ß`) oder Leerzeichen in Dateipfaden. `dwg2dxf-macos.sh` arbeitet daher automatisch mit reinen ASCII-Arbeitskopien unter `/private/tmp` (per APFS-Zero-Copy-Klon) und verschiebt alle erzeugten `.dxf`-Dateien danach exakt neben die Original-`.dwg`-Dateien.
 - **Wiederaufsetzbar:** Bereits erzeugte, nicht-leere `.dxf`-Dateien werden automatisch übersprungen (mit `--force` neu exportieren).
 - **Popup-geschützt:** Setzt `FILEDIA 0`, `CMDDIA 0`, `PROXYNOTICE 0`, `DWGCHECK 0`, `EXPERT 5` sowie `FONTALT simplex.shx` und stellt am Ende alle Standardwerte wieder her.
-- **Weitere Optionen:** `-v 2013` / `-v R12` (DXF-Version), `-n` / `--no-launch` (nur `.scr`-Skript erzeugen), `-a <Pfad>` (abweichender AutoCAD-Pfad).
+- **Weitere Optionen:** `-v 2013` / `-v R12` (DXF-Version), `-n` / `--no-launch` (nur Staging + `.scr`-Skript erzeugen, danach mit `--collect <Staging-Ordner>` einsammeln), `-a <Pfad>` (abweichender AutoCAD-Pfad).
 
 **Falls AutoCAD bereits läuft (oder bei `--no-launch`) — Skript manuell in AutoCAD für Mac starten:**
 1. In AutoCAD eine **neue, leere Zeichnung** öffnen (**⌘ + N**). *(Oder einfacher: AutoCAD erst mit **⌘ + Q** schließen und `./dwg2dxf-macos.sh` erneut ausführen — dann startet es vollautomatisch.)*

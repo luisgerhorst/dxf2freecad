@@ -163,37 +163,52 @@ def test_dwg2dxf_macos_script():
         open(dxf_empty, "wb").close()  # 0-byte DXF should NOT be skipped
 
         scr_path = os.path.join(td, "out.scr")
-        subprocess.run(
+        res = subprocess.run(
             [MACOS_BATCH, "--no-launch", "--version", "2013", "--quit", "-o", scr_path, root],
             check=True,
             capture_output=True,
             text=True,
         )
         scr = open(scr_path, encoding="utf-8").read()
-        assert f'"{dwg1}"' in scr and f'"{dwg1[:-4]}.dxf"' in scr
-        assert f'"{dwg2}"' in scr and f'"{dwg2[:-4]}.dxf"' in scr
-        assert f'"{dwg_empty_dxf}"' in scr  # 0-byte DXF must be re-queued
-        assert f'"{dwg_done}"' not in scr  # non-empty DXF skipped by default
-        assert "._Küche_Schnitt" not in scr  # AppleDouble ignored
+        # Script itself must be 100% pure ASCII (no umlauts, no spaces in paths, no AutoLISP!)
+        assert scr.isascii(), "Generated .scr must be pure 7-bit ASCII!"
+        assert "f00001.dwg" in scr and "f00001.dxf" in scr
+        assert "f00002.dwg" in scr and "f00002.dxf" in scr
+        assert "f00003.dwg" in scr and "f00003.dxf" in scr
+        assert "f00004.dwg" not in scr  # 3 queued (dwg1, dwg2, dwg_empty_dxf); dwg_done & ._ skipped
         assert "PROXYNOTICE\n0\n" in scr and "DWGCHECK\n0\n" in scr
         assert "_Version\n2013\n16\n" in scr
         assert "_.POINT\n0,0,0\n_.CLOSE\n_Y\n" in scr
         assert "_.POINT\n0,0,0\n_.QUIT\n_Y\n" in scr
         assert "(if " not in scr  # Must be pure .scr (no AutoLISP) for AutoCAD LT for Mac
 
+        # Extract staging dir from output and clean it up after verifying manifest
+        staging_line = [ln for ln in res.stdout.splitlines() if ln.startswith("Staging:")][0]
+        staging_dir = staging_line.split()[1]
+        assert os.path.isdir(staging_dir)
+        manifest_raw = open(os.path.join(staging_dir, "manifest.nul"), "rb").read().decode("utf-8")
+        assert dwg1[:-4] + ".dxf" in manifest_raw
+        assert dwg2[:-4] + ".dxf" in manifest_raw
+        assert dwg_empty_dxf[:-4] + ".dxf" in manifest_raw
+        assert dwg_done[:-4] + ".dxf" not in manifest_raw
+        assert "._Küche_Schnitt" not in manifest_raw
+        subprocess.run(["rm", "-rf", staging_dir], check=True)
+
         # --verify should fail while DXFs are missing/empty
         v_fail = subprocess.run([MACOS_BATCH, "--verify", root], capture_output=True, text=True)
         assert v_fail.returncode == 1, f"Expected --verify to fail, got {v_fail.returncode}"
 
-        # --force must include already-converted DWG too
+        # --force must include already-converted DWG too (4 files total)
         scr_force = os.path.join(td, "force.scr")
-        subprocess.run(
+        res_force = subprocess.run(
             [MACOS_BATCH, "--no-launch", "--force", "-o", scr_force, root],
             check=True,
             capture_output=True,
             text=True,
         )
-        assert f'"{dwg_done}"' in open(scr_force, encoding="utf-8").read()
+        assert "f00004.dwg" in open(scr_force, encoding="utf-8").read()
+        staging_force = [ln for ln in res_force.stdout.splitlines() if ln.startswith("Staging:")][0].split()[1]
+        subprocess.run(["rm", "-rf", staging_force], check=True)
 
         # Stub AutoCAD LT .app bundle that creates the requested DXF files when invoked with -b <scr>
         stub_app = os.path.join(td, "AutoCAD LT 2024.app")
@@ -211,17 +226,18 @@ def test_dwg2dxf_macos_script():
                 "done\n"
             )
         os.chmod(stub, 0o755)
-        scr_run = os.path.join(td, "run.scr")
         subprocess.run(
-            [MACOS_BATCH, "-a", stub_app, "-o", scr_run, root],
+            [MACOS_BATCH, "-a", stub_app, root],
             check=True,
             capture_output=True,
             text=True,
         )
-        # Now --verify must pass!
+        # Now --verify must pass and all DXFs must sit right next to original umlaut/space DWGs!
+        for p in (dwg1, dwg2, dwg_done, dwg_empty_dxf):
+            assert os.path.getsize(p[:-4] + ".dxf") > 0, f"Missing DXF next to {p}"
         v_ok = subprocess.run([MACOS_BATCH, "--verify", root], check=True, capture_output=True, text=True)
         assert "4/4" in v_ok.stdout, f"Unexpected verify output: {v_ok.stdout}"
-        print("PASS: macOS AutoCAD batch DXF script (recursive, resumable, force, verify, stub launch)")
+        print("PASS: macOS AutoCAD batch DXF script (pure-ASCII staging, umlauts/spaces, resumable, force, verify, stub launch)")
 
 
 if __name__ == "__main__":

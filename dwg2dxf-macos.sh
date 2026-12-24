@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # dwg2dxf-macos.sh - Batch-export all DWG files recursively to DXF via AutoCAD / AutoCAD LT for Mac
 # Designed for macOS Sequoia (macOS 15) with AutoCAD LT 2024 / AutoCAD 2024 for Mac (also 2023-2026).
-# Uses pure .scr commands (no AutoLISP) so it works identically in AutoCAD LT for Mac and full AutoCAD.
-# Each .dxf is written right next to its .dwg file so it can be converted directly with dxf2freecad.
+# Uses pure .scr commands (no AutoLISP) and pure-ASCII temporary staging copies (APFS clonefile)
+# so spaces, German umlauts (ä/ö/ü/ß), quotes, and special characters in paths never break AutoCAD.
+# Each .dxf is placed right next to its .dwg file so it can be converted directly with dxf2freecad.
 #
 # Usage: ./dwg2dxf-macos.sh [options] [folder]
 set -euo pipefail
@@ -12,7 +13,8 @@ FORCE=0
 NO_LAUNCH=0
 AUTO_QUIT=0
 VERIFY_ONLY=0
-SCR_FILE="/tmp/dxf2freecad_batch.scr"
+COLLECT_DIR=""
+SCR_FILE=""
 AUTOCAD_BIN="${AUTOCAD_BIN:-}"
 SRC_DIR=""
 
@@ -20,17 +22,19 @@ usage() {
     cat <<'EOF'
 Verwendung: ./dwg2dxf-macos.sh [Optionen] [Ordner]
 
-Exportiert alle .dwg-Dateien in einem Ordner (rekursiv) über AutoCAD für Mac
-als hochpräzise ASCII-.dxf-Dateien direkt neben die jeweilige .dwg-Datei.
+Exportiert alle .dwg-Dateien in einem Ordner (rekursiv) über AutoCAD / AutoCAD LT
+für Mac als hochpräzise ASCII-.dxf-Dateien direkt neben die jeweilige .dwg-Datei.
+Ordner- und Dateinamen mit Leerzeichen, Umlauten (ä/ö/ü/ß) oder Sonderzeichen werden
+über reine ASCII-Arbeitskopien (APFS-Klon) sicher verarbeitet.
 
 Optionen:
   -v, --version <VER>   DXF-Version: 2018 (Standard), 2013, 2010, 2007, 2004, 2000, R12
   -f, --force           Vorhandene .dxf-Dateien neu exportieren (sonst übersprungen)
   -o, --script <DATEI>  Ausgabepfad für die AutoCAD-.scr-Datei
-                        (Standard: /tmp/dxf2freecad_batch.scr)
-  -n, --no-launch       Nur .scr-Datei erzeugen, AutoCAD nicht automatisch starten
+  -n, --no-launch       Nur Arbeitskopien + .scr erzeugen, AutoCAD nicht starten
   -q, --quit            AutoCAD nach Abschluss automatisch beenden
   -a, --autocad <PFAD>  Pfad zur AutoCAD-.app oder Binärdatei
+      --collect <DIR>   Exportierte .dxf aus einem Staging-Ordner neben die .dwg legen
       --verify          Nur prüfen, ob neben jeder .dwg eine nicht-leere .dxf liegt
   -h, --help            Diese Hilfe anzeigen
 
@@ -65,6 +69,11 @@ while [[ $# -gt 0 ]]; do
         -a|--autocad)
             [[ $# -ge 2 ]] || { echo "FEHLER: Option $1 benötigt einen Pfad." >&2; exit 1; }
             AUTOCAD_BIN="$2"
+            shift 2
+            ;;
+        --collect)
+            [[ $# -ge 2 ]] || { echo "FEHLER: Option $1 benötigt einen Ordnerpfad." >&2; exit 1; }
+            COLLECT_DIR="$2"
             shift 2
             ;;
         --verify)
@@ -110,6 +119,59 @@ case "$DXF_VER" in
         exit 1
         ;;
 esac
+
+collect_outputs() {
+    local work_dir="$1"
+    local manifest="$work_dir/manifest.nul"
+    if [[ ! -f "$manifest" ]]; then
+        echo "FEHLER: Manifest nicht gefunden in $work_dir" >&2
+        return 1
+    fi
+
+    local moved=0
+    local missing=0
+    local src_dxf dst_dxf
+    while IFS= read -r -d '' src_dxf && IFS= read -r -d '' dst_dxf; do
+        if [[ -s "$src_dxf" ]]; then
+            mv -f "$src_dxf" "$dst_dxf"
+            moved=$((moved + 1))
+        else
+            missing=$((missing + 1))
+        fi
+    done < "$manifest"
+
+    echo "Eingesammelt: $moved .dxf-Datei(en) neben die Original-.dwg verschoben ($missing nicht exportiert)."
+    if [[ "$missing" -eq 0 ]]; then
+        rm -rf "$work_dir"
+        return 0
+    fi
+    return 1
+}
+
+if [[ -n "$COLLECT_DIR" ]]; then
+    collect_outputs "$COLLECT_DIR"
+    rc=$?
+    if [[ -n "$SRC_DIR" && -d "$SRC_DIR" ]]; then
+        SRC_DIR="$(cd "$SRC_DIR" && pwd)"
+    elif [[ -f "$COLLECT_DIR/src_dir.txt" ]]; then
+        SRC_DIR="$(cat "$COLLECT_DIR/src_dir.txt")"
+    fi
+    if [[ -n "$SRC_DIR" && -d "$SRC_DIR" ]]; then
+        # Verify all DWGs if source dir is known
+        total=0
+        miss=0
+        while IFS= read -r -d '' dwg; do
+            total=$((total + 1))
+            if [[ ! -s "${dwg%.*}.dxf" ]]; then
+                echo "FEHLT/LEER: $dwg"
+                miss=$((miss + 1))
+            fi
+        done < <(find "$SRC_DIR" -type f -iname '*.dwg' ! -name '._*' -print0 | sort -z)
+        echo "Prüfung abgeschlossen: $((total - miss))/$total DWG-Dateien haben eine gültige .dxf-Datei."
+        [[ "$miss" -eq 0 ]] && exit 0 || exit 1
+    fi
+    exit "$rc"
+fi
 
 if [[ -z "$SRC_DIR" ]]; then
     if [[ "$(uname -s)" == "Darwin" ]] && command -v osascript >/dev/null 2>&1; then
@@ -157,11 +219,6 @@ if [[ "$VERIFY_ONLY" -eq 1 ]]; then
     verify_all "$SRC_DIR"
     exit $?
 fi
-
-# Resolve absolute path for the generated .scr file (AutoCAD for Mac requires full POSIX paths)
-scr_parent="$(dirname "$SCR_FILE")"
-mkdir -p "$scr_parent"
-SCR_FILE="$(cd "$scr_parent" && pwd)/$(basename "$SCR_FILE")"
 
 resolve_app_executable() {
     local app="$1"
@@ -239,6 +296,42 @@ resolve_autocad_bin() {
     return 1
 }
 
+# Create a canonical, pure-ASCII temporary staging directory (on macOS use /private/tmp
+# directly so there is no /tmp symlink, no spaces, and no umlauts in any AutoCAD path).
+TMP_BASE="/tmp"
+if [[ -d /private/tmp && -w /private/tmp ]]; then
+    TMP_BASE="/private/tmp"
+fi
+WORK_DIR="$(mktemp -d "$TMP_BASE/dxf2fc_XXXXXX")"
+MANIFEST="$WORK_DIR/manifest.nul"
+: > "$MANIFEST"
+printf '%s\n' "$SRC_DIR" > "$WORK_DIR/src_dir.txt"
+
+if [[ -z "$SCR_FILE" ]]; then
+    SCR_FILE="$WORK_DIR/batch.scr"
+else
+    scr_parent="$(dirname "$SCR_FILE")"
+    mkdir -p "$scr_parent"
+    SCR_FILE="$(cd "$scr_parent" && pwd)/$(basename "$SCR_FILE")"
+fi
+
+KEEP_WORK_DIR=0
+cleanup_on_exit() {
+    if [[ "$KEEP_WORK_DIR" -eq 0 && -d "$WORK_DIR" ]]; then
+        # Rescue any DXFs AutoCAD already finished exporting before removing WORK_DIR
+        if [[ -s "$MANIFEST" ]]; then
+            local src_dxf dst_dxf
+            while IFS= read -r -d '' src_dxf && IFS= read -r -d '' dst_dxf; do
+                if [[ -s "$src_dxf" ]]; then
+                    mv -f "$src_dxf" "$dst_dxf" 2>/dev/null || true
+                fi
+            done < "$MANIFEST"
+        fi
+        rm -rf "$WORK_DIR"
+    fi
+}
+trap cleanup_on_exit EXIT
+
 cat <<'EOF' > "$SCR_FILE"
 FILEDIA
 0
@@ -257,33 +350,33 @@ EOF
 total=0
 queued=0
 skipped=0
-invalid=0
 
 while IFS= read -r -d '' dwg; do
     total=$((total + 1))
-    case "$dwg" in
-        *\"*)
-            echo "WARNUNG: Überspringe Pfad mit Anführungszeichen (nicht .scr-kompatibel): $dwg" >&2
-            invalid=$((invalid + 1))
-            continue
-            ;;
-    esac
-
     out_dxf="${dwg%.*}.dxf"
     if [[ "$FORCE" -eq 0 && -s "$out_dxf" ]]; then
         skipped=$((skipped + 1))
         continue
     fi
 
-    # Pure .scr (no AutoLISP, so AutoCAD LT for Mac works identically):
-    # After exporting the untouched drawing via _.DXFOUT, place a dummy point in memory
+    queued=$((queued + 1))
+    stem="$(printf 'f%05d' "$queued")"
+    work_dwg="$WORK_DIR/${stem}.dwg"
+    work_dxf="$WORK_DIR/${stem}.dxf"
+
+    # Use APFS copy-on-write clone on macOS (instant, zero extra disk space, real file),
+    # falling back to standard cp across filesystems or on Linux.
+    cp -c "$dwg" "$work_dwg" 2>/dev/null || cp "$dwg" "$work_dwg"
+    printf '%s\0%s\0' "$work_dxf" "$out_dxf" >> "$MANIFEST"
+
+    # Pure 7-bit ASCII .scr (no spaces, no umlauts, no AutoLISP):
+    # Export the untouched drawing via _.DXFOUT, then place a dummy point in memory
     # so DBMOD is guaranteed > 0 and _.CLOSE always prompts "Really want to discard..." -> _Y.
-    # The original .dwg on disk is never modified.
     cat <<EOF >> "$SCR_FILE"
 _.OPEN
-"$dwg"
+$work_dwg
 _.DXFOUT
-"$out_dxf"
+$work_dxf
 _Version
 $DXF_VER
 16
@@ -292,7 +385,6 @@ _.POINT
 _.CLOSE
 _Y
 EOF
-    queued=$((queued + 1))
 done < <(find "$SRC_DIR" -type f -iname '*.dwg' ! -name '._*' -print0 | sort -z)
 
 cat <<'EOF' >> "$SCR_FILE"
@@ -323,17 +415,16 @@ echo "Gefunden:    $total DWG-Dateien ($queued zum Export vorgemerkt, $skipped b
 
 if [[ "$total" -eq 0 ]]; then
     echo "Keine .dwg-Dateien in $SRC_DIR gefunden."
-    rm -f "$SCR_FILE"
     exit 0
 fi
 
 if [[ "$queued" -eq 0 ]]; then
     echo "Alle .dwg-Dateien haben bereits eine nicht-leere .dxf-Datei. (Mit --force neu exportieren.)"
-    rm -f "$SCR_FILE"
     exit 0
 fi
 
 echo "Skript:      $SCR_FILE"
+echo "Staging:     $WORK_DIR (reine ASCII-Pfade für umlaut-/leerzeichensicheren Export)"
 
 print_manual_instructions() {
     local copied=0
@@ -357,19 +448,21 @@ print_manual_instructions() {
     fi
     echo '     - Enter drücken und auf „Öffnen“ klicken — der Export startet sofort.'
     echo ""
-    echo "Nach Abschluss prüfen mit:"
-    echo "  $0 --verify \"$SRC_DIR\""
+    echo "WICHTIG — danach die exportierten .dxf neben die Original-.dwg verschieben:"
+    echo "  $0 --collect \"$WORK_DIR\""
 }
 
 if [[ "$NO_LAUNCH" -eq 1 ]]; then
+    KEEP_WORK_DIR=1
     print_manual_instructions
     exit 0
 fi
 
 if ! RESOLVED_AUTOCAD="$(resolve_autocad_bin "$AUTOCAD_BIN")"; then
+    KEEP_WORK_DIR=1
     echo "" >&2
     echo "HINWEIS: AutoCAD für Mac wurde nicht automatisch gefunden." >&2
-    echo "(Sie können den Pfad auch direkt angeben: --autocad \"/Pfad/zu/AutoCAD 2024.app\")" >&2
+    echo "(Sie können den Pfad auch direkt angeben: --autocad \"/Pfad/zu/AutoCAD LT 2024.app\")" >&2
     print_manual_instructions
     exit 0
 fi
@@ -380,9 +473,20 @@ if [[ "$(uname -s)" == "Darwin" ]]; then
         echo ""
         echo "AutoCAD läuft bereits."
         echo "Entweder AutoCAD komplett beenden (Cmd+Q) und dieses Skript für den Vollautomatik-Start"
-        echo "erneut ausführen — oder direkt im laufenden AutoCAD starten:"
+        echo "erneut ausführen — oder jetzt im laufenden AutoCAD starten:"
         print_manual_instructions
-        exit 0
+        if [[ -t 0 ]]; then
+            echo ""
+            printf "Drücken Sie Enter, sobald AutoCAD fertig ist (oder Ctrl+C zum Abbrechen): "
+            read -r _
+            echo ""
+            collect_outputs "$WORK_DIR" || true
+            verify_all "$SRC_DIR"
+            exit $?
+        else
+            KEEP_WORK_DIR=1
+            exit 0
+        fi
     fi
 fi
 
@@ -392,7 +496,7 @@ if [[ "$AUTO_QUIT" -eq 1 ]]; then
     echo "AutoCAD exportiert alle $queued Zeichnungen und beendet sich danach automatisch…"
 else
     echo "AutoCAD exportiert alle $queued Zeichnungen. Bitte AutoCAD nach Abschluss beenden (Cmd+Q),"
-    echo "damit anschließend automatisch alle .dxf-Dateien geprüft werden."
+    echo "damit anschließend alle .dxf-Dateien neben die .dwg-Dateien verschoben und geprüft werden."
 fi
 echo "(Hinweis: Falls Sie mit Esc abbrechen, in AutoCAD FILEDIA=1, CMDDIA=1, PROXYNOTICE=1, DWGCHECK=1, EXPERT=0 setzen.)"
 echo ""
@@ -400,4 +504,5 @@ echo ""
 "$RESOLVED_AUTOCAD" -b "$SCR_FILE"
 
 echo ""
+collect_outputs "$WORK_DIR" || true
 verify_all "$SRC_DIR"
