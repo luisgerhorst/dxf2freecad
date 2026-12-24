@@ -47,8 +47,8 @@ do_install_steps() {
         echo "FreeCAD bereits installiert." >>"$LOG_FILE"
     elif command -v flatpak >/dev/null 2>&1; then
         "$progress_cb" 20 "Installiere FreeCAD über Flathub (einmaliger Download)…"
-        flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo >>"$LOG_FILE" 2>&1
-        flatpak install --user -y flathub org.freecad.FreeCAD >>"$LOG_FILE" 2>&1
+        flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo </dev/null >>"$LOG_FILE" 2>&1
+        flatpak install --user -y --noninteractive flathub org.freecad.FreeCAD </dev/null >>"$LOG_FILE" 2>&1
     else
         echo "FEHLER: Weder FreeCAD noch Flatpak ist installiert." >>"$LOG_FILE"
         if [[ "$DISTRO_FAMILY" == "debian" ]]; then
@@ -65,21 +65,43 @@ do_install_steps() {
     install -m 644 "$SRC_DIR/extract_dxf.py" "$DATA_DIR/extract_dxf.py"
     install -m 644 "$SRC_DIR/build_freecad.py" "$DATA_DIR/build_freecad.py"
 
-    "$progress_cb" 70 "Richte Python-Umgebung (ezdxf) ein…"
+    "$progress_cb" 70 "Erstelle isolierte Python-Umgebung…"
     if [[ -x "$VENV_DIR/bin/python3" ]] && "$VENV_DIR/bin/python3" -c "import ezdxf" >/dev/null 2>&1; then
         echo "Python-venv mit ezdxf bereits vorhanden." >>"$LOG_FILE"
-    elif python3 -m venv "$VENV_DIR" >>"$LOG_FILE" 2>&1 && "$VENV_DIR/bin/pip" install --quiet --upgrade ezdxf >>"$LOG_FILE" 2>&1; then
-        echo "Isoliertes Python-venv mit ezdxf eingerichtet." >>"$LOG_FILE"
-    elif python3 -c "import ezdxf" >/dev/null 2>&1; then
-        rm -rf "$VENV_DIR"
-        echo "Nutze bereits installiertes System-/Benutzer-ezdxf." >>"$LOG_FILE"
     else
         rm -rf "$VENV_DIR"
-        echo "FEHLER: Python-venv / ezdxf konnte nicht eingerichtet werden." >>"$LOG_FILE"
-        if [[ "$DISTRO_FAMILY" == "debian" ]]; then
-            echo "HINWEIS: Bitte einmalig im Terminal ausführen: sudo apt update && sudo apt install -y python3-ezdxf python3-venv" >>"$LOG_FILE"
+        if python3 -m venv "$VENV_DIR" </dev/null >>"$LOG_FILE" 2>&1; then
+            "$progress_cb" 75 "Installiere ezdxf (~30 MB, bitte kurz warten)…"
+            if PIP_KEYRING_PROVIDER=disabled PIP_NO_INPUT=1 \
+                "$VENV_DIR/bin/pip" install \
+                --no-input --prefer-binary --disable-pip-version-check \
+                --timeout 20 --retries 2 --progress-bar off \
+                --upgrade ezdxf </dev/null >>"$LOG_FILE" 2>&1; then
+                echo "Isoliertes Python-venv mit ezdxf eingerichtet." >>"$LOG_FILE"
+            elif python3 -c "import ezdxf" >/dev/null 2>&1; then
+                rm -rf "$VENV_DIR"
+                echo "pip fehlgeschlagen/offline; nutze vorhandenes System-/Benutzer-ezdxf." >>"$LOG_FILE"
+            else
+                rm -rf "$VENV_DIR"
+                echo "FEHLER: ezdxf konnte nicht heruntergeladen/installiert werden." >>"$LOG_FILE"
+                if [[ "$DISTRO_FAMILY" == "debian" ]]; then
+                    echo "HINWEIS: Bitte Internetverbindung prüfen oder ausführen: sudo apt update && sudo apt install -y python3-ezdxf" >>"$LOG_FILE"
+                else
+                    echo "HINWEIS: Bitte Internetverbindung prüfen (Log: $LOG_FILE)." >>"$LOG_FILE"
+                fi
+                return 1
+            fi
+        elif python3 -c "import ezdxf" >/dev/null 2>&1; then
+            rm -rf "$VENV_DIR"
+            echo "Nutze bereits installiertes System-/Benutzer-ezdxf." >>"$LOG_FILE"
+        else
+            rm -rf "$VENV_DIR"
+            echo "FEHLER: Python-venv / ezdxf konnte nicht eingerichtet werden." >>"$LOG_FILE"
+            if [[ "$DISTRO_FAMILY" == "debian" ]]; then
+                echo "HINWEIS: Bitte einmalig im Terminal ausführen: sudo apt update && sudo apt install -y python3-ezdxf python3-venv" >>"$LOG_FILE"
+            fi
+            return 1
         fi
-        return 1
     fi
 
     "$progress_cb" 90 "Registriere ‚Öffnen mit…‘ für .dxf-Dateien…"
