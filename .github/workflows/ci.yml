@@ -17,7 +17,7 @@ jobs:
         run: sudo apt-get update -qq && sudo apt-get install -y -qq desktop-file-utils
 
       - name: Validate shell scripts
-        run: bash -n dxf2freecad install.sh uninstall.sh
+        run: bash -n dxf2freecad install.sh uninstall.sh dwg2dxf-macos.sh
 
       - name: Validate Python syntax
         run: python3 -m py_compile extract_dxf.py build_freecad.py tests/test_converter.py

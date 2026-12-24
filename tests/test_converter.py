@@ -15,6 +15,7 @@ import ezdxf
 REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 EXTRACT = os.path.join(REPO_DIR, "extract_dxf.py")
 WRAPPER = os.path.join(REPO_DIR, "dxf2freecad")
+MACOS_BATCH = os.path.join(REPO_DIR, "dwg2dxf-macos.sh")
 
 
 def make_synthetic_multisheet_dxf(path):
@@ -134,6 +135,88 @@ def main():
                 svgs = [n for n in names if n.endswith(".svg")]
                 assert len(svgs) == 2, f"Expected 2 TechDraw templates, got {svgs}"
             print(f"PASS: End-to-end conversion -> {os.path.basename(fcstd)} ({os.path.getsize(fcstd):,} bytes)")
+
+
+        # Test 4: macOS AutoCAD batch script generator & verifier
+        test_dwg2dxf_macos_script()
+
+
+def test_dwg2dxf_macos_script():
+    with tempfile.TemporaryDirectory() as td:
+        root = os.path.join(td, "Projekt Büro")
+        sub = os.path.join(root, "Unterordner Öl")
+        os.makedirs(sub)
+
+        dwg1 = os.path.join(root, "Erdgeschoss Plan.dwg")
+        dwg2 = os.path.join(sub, "Küche_Schnitt.DWG")
+        dwg_done = os.path.join(sub, "Bereits_Fertig.dwg")
+        dxf_done = os.path.join(sub, "Bereits_Fertig.dxf")
+        dwg_empty_dxf = os.path.join(sub, "Leer_DXF.dwg")
+        dxf_empty = os.path.join(sub, "Leer_DXF.dxf")
+        apple_double = os.path.join(sub, "._Küche_Schnitt.DWG")
+
+        for p in (dwg1, dwg2, dwg_done, dwg_empty_dxf, apple_double):
+            with open(p, "wb") as f:
+                f.write(b"AC1032")
+        with open(dxf_done, "w", encoding="utf-8") as f:
+            f.write("0\nEOF\n")
+        open(dxf_empty, "wb").close()  # 0-byte DXF should NOT be skipped
+
+        scr_path = os.path.join(td, "out.scr")
+        subprocess.run(
+            [MACOS_BATCH, "--no-launch", "--version", "2013", "--quit", "-o", scr_path, root],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        scr = open(scr_path, encoding="utf-8").read()
+        assert f'"{dwg1}"' in scr and f'"{dwg1[:-4]}.dxf"' in scr
+        assert f'"{dwg2}"' in scr and f'"{dwg2[:-4]}.dxf"' in scr
+        assert f'"{dwg_empty_dxf}"' in scr  # 0-byte DXF must be re-queued
+        assert f'"{dwg_done}"' not in scr  # non-empty DXF skipped by default
+        assert "._Küche_Schnitt" not in scr  # AppleDouble ignored
+        assert "PROXYNOTICE\n0\n" in scr and "DWGCHECK\n0\n" in scr
+        assert "_V\n2013\n16\n" in scr
+        assert '_.QUIT' in scr
+
+        # --verify should fail while DXFs are missing/empty
+        v_fail = subprocess.run([MACOS_BATCH, "--verify", root], capture_output=True, text=True)
+        assert v_fail.returncode == 1, f"Expected --verify to fail, got {v_fail.returncode}"
+
+        # --force must include already-converted DWG too
+        scr_force = os.path.join(td, "force.scr")
+        subprocess.run(
+            [MACOS_BATCH, "--no-launch", "--force", "-o", scr_force, root],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        assert f'"{dwg_done}"' in open(scr_force, encoding="utf-8").read()
+
+        # Stub AutoCAD binary that creates the requested DXF files when invoked with -b <scr>
+        stub = os.path.join(td, "stub_autocad.sh")
+        with open(stub, "w", encoding="utf-8") as f:
+            f.write(
+                "#!/usr/bin/env bash\n"
+                "set -euo pipefail\n"
+                "[[ \"$1\" == \"-b\" ]] || exit 2\n"
+                "scr=\"$2\"\n"
+                "awk '/^_\\.DXFOUT$/{getline; gsub(/^\"|\"$/, \"\"); print}' \"$scr\" | while IFS= read -r dxf; do\n"
+                "  printf '0\\nEOF\\n' > \"$dxf\"\n"
+                "done\n"
+            )
+        os.chmod(stub, 0o755)
+        scr_run = os.path.join(td, "run.scr")
+        subprocess.run(
+            [MACOS_BATCH, "-a", stub, "-o", scr_run, root],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        # Now --verify must pass!
+        v_ok = subprocess.run([MACOS_BATCH, "--verify", root], check=True, capture_output=True, text=True)
+        assert "4/4" in v_ok.stdout, f"Unexpected verify output: {v_ok.stdout}"
+        print("PASS: macOS AutoCAD batch DXF script (recursive, resumable, force, verify, stub launch)")
 
 
 if __name__ == "__main__":

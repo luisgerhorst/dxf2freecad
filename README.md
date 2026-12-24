@@ -34,6 +34,27 @@ Einfach **`Deinstallieren.desktop`** starten (oder `./uninstall.sh` ausführen).
 
 ---
 
+## DWG → DXF Batch-Export unter macOS Sequoia (AutoCAD 2024 für Mac)
+
+Wenn Ihre Pläne zunächst als `.dwg` auf einem Mac mit **AutoCAD 2024 für Mac** (macOS Sequoia) vorliegen, exportiert das mitgelieferte Skript **`dwg2dxf-macos.sh`** alle `.dwg`-Dateien eines Ordners **rekursiv** als hochpräzise ASCII-`.dxf`-Dateien (AutoCAD 2018 `AC1032`, 16 Dezimalstellen) **direkt neben die jeweilige `.dwg`-Datei**:
+
+```zsh
+# Ordner per macOS-Dialog wählen und AutoCAD automatisch starten:
+./dwg2dxf-macos.sh
+
+# Oder Ordner direkt angeben (beendet AutoCAD nach Abschluss automatisch mit --quit):
+./dwg2dxf-macos.sh --quit "/Pfad/zu/DWG-Ordner"
+
+# Nur prüfen, ob neben jeder .dwg eine nicht-leere .dxf liegt:
+./dwg2dxf-macos.sh --verify "/Pfad/zu/DWG-Ordner"
+```
+
+- **Wiederaufsetzbar:** Bereits erzeugte, nicht-leere `.dxf`-Dateien werden automatisch übersprungen (mit `--force` neu exportieren).
+- **Popup-geschützt:** Setzt `FILEDIA 0`, `CMDDIA 0`, `PROXYNOTICE 0`, `DWGCHECK 0`, `EXPERT 5` sowie `FONTALT simplex.shx` und stellt am Ende alle Standardwerte wieder her.
+- **Weitere Optionen:** `-v 2013` / `-v R12` (DXF-Version), `-n` / `--no-launch` (nur `.scr`-Skript für manuellen Aufruf über `SCRIPT` in AutoCAD erzeugen), `-a <Pfad>` (abweichender AutoCAD-Pfad).
+
+---
+
 ## Vergleich mit bestehenden Alternativen
 
 Ein fertiges Linux-Desktop-Tool, das AutoCAD-2018/2024-Architekturpläne per *„Öffnen mit…“* direkt in eine strukturierte, editierbare FreeCAD-Datei **mit 1:50-TechDraw-Seiten** umwandelt, gibt es so bisher nicht. Die wichtigsten bestehenden Optionen und ihre Grenzen:
