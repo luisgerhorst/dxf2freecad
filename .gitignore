@@ -1,0 +1,8 @@
+__pycache__/
+*.py[cod]
+*.fcstd
+*.FCStd
+*.dxf
+*.log
+venv/
+.DS_Store

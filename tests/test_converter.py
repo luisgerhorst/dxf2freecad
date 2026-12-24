@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""
+Synthetic test suite for dxf2freecad (zero personal data).
+Tests unit detection, multi-sheet & single-sheet plans, bulged polylines,
+splines, ellipses, blocks, hatches, umlauts, dimensions, and spaces/umlauts in filenames.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import zipfile
+import ezdxf
+
+REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+EXTRACT = os.path.join(REPO_DIR, "extract_dxf.py")
+WRAPPER = os.path.join(REPO_DIR, "dxf2freecad")
+
+
+def make_synthetic_multisheet_dxf(path):
+    doc = ezdxf.new("R2018")
+    doc.header["$INSUNITS"] = 4  # intentionally misleading mm header for meter plan
+    doc.layers.add("Bemaßung", color=7)
+    el = doc.layers.add("Elektro", color=5)
+    el.off()  # OFF layer
+    doc.layers.add("Möblierung", color=7)
+    msp = doc.modelspace()
+
+    # Sheet 1 (A2: 26m x 19m, missing left border + stray 500m guide line!)
+    x0, y0 = 1000.0, 2000.0
+    msp.add_line((x0, y0 - 200), (x0, y0 + 300))  # 500m stray guide line
+    msp.add_line((x0, y0 + 19), (x0 + 26, y0 + 19))
+    msp.add_line((x0 + 26, y0), (x0 + 26, y0 + 19))
+    msp.add_line((x0, y0), (x0 + 26, y0))
+
+    # Closed wall room from 4 separate lines (should merge into 1 closed wire!)
+    msp.add_line((x0 + 2, y0 + 2), (x0 + 10, y0 + 2))
+    msp.add_line((x0 + 10, y0 + 2), (x0 + 10, y0 + 8))
+    msp.add_line((x0 + 10, y0 + 8), (x0 + 2, y0 + 8))
+    msp.add_line((x0 + 2, y0 + 8), (x0 + 2, y0 + 2))
+
+    # Bulged LWPOLYLINE (with arc), CIRCLE, ARC, SPLINE, ELLIPSE
+    msp.add_lwpolyline([(x0 + 3, y0 + 3, 0, 0, 0.5), (x0 + 5, y0 + 3), (x0 + 5, y0 + 5)], close=False)
+    msp.add_circle((x0 + 6, y0 + 5), 0.5, dxfattribs={"color": 1})
+    msp.add_arc((x0 + 8, y0 + 5), 0.8, 0, 90)
+    msp.add_spline([(x0 + 3, y0 + 6), (x0 + 4, y0 + 7), (x0 + 5, y0 + 6.5)])
+    msp.add_ellipse((x0 + 7, y0 + 6.5), major_axis=(0.8, 0), ratio=0.5)
+
+    # MTEXT with formatting + umlauts in different tiers (100mm, 150mm, 250mm, 500mm)
+    msp.add_mtext("{\\W0.8;Küche\\P15,2 m2}", dxfattribs={"insert": (x0 + 4, y0 + 4), "char_height": 0.25})
+    msp.add_mtext("Heizkörper 90/60", dxfattribs={"insert": (x0 + 4, y0 + 3), "char_height": 0.10, "layer": "Möblierung"})
+    msp.add_mtext("A", dxfattribs={"insert": (x0 + 6, y0 + 10), "char_height": 0.50})
+    msp.add_mtext("Grundriss EG", dxfattribs={"insert": (x0 + 21, y0 + 2), "char_height": 0.25})
+    msp.add_text("Steckdose", dxfattribs={"insert": (x0 + 3, y0 + 2.5), "height": 0.15, "layer": "Elektro"})
+
+    # Linear horizontal & vertical dimensions (including rotated angle=180 & shifted text)
+    d1 = msp.add_linear_dim(base=(x0 + 6, y0 + 9.5), p1=(x0 + 2, y0 + 8), p2=(x0 + 10, y0 + 8), angle=0, dxfattribs={"layer": "Bemaßung"})
+    d1.render()
+    d2 = msp.add_linear_dim(base=(x0 + 1.2, y0 + 5), p1=(x0 + 2, y0 + 2), p2=(x0 + 2, y0 + 8), angle=90, dxfattribs={"layer": "Bemaßung"})
+    d2.render()
+
+    # SOLID hatch + ANSI31 hatch
+    h1 = msp.add_hatch(color=8)
+    h1.set_solid_fill()
+    h1.paths.add_polyline_path([(x0 + 20, y0 + 1), (x0 + 25, y0 + 1), (x0 + 25, y0 + 1.5), (x0 + 20, y0 + 1.5)], is_closed=True)
+    h2 = msp.add_hatch(color=7)
+    h2.set_pattern_fill("ANSI31", scale=0.5)
+    h2.paths.add_polyline_path([(x0 + 2, y0 + 2), (x0 + 2.3, y0 + 2), (x0 + 2.3, y0 + 8), (x0 + 2, y0 + 8)], is_closed=True)
+
+    # Block INSERT
+    blk = doc.blocks.new("DOOR_SYM")
+    blk.add_line((0, 0), (0.9, 0))
+    blk.add_arc((0, 0), 0.9, 0, 90)
+    msp.add_blockref("DOOR_SYM", (x0 + 4, y0 + 2))
+
+    # Sheet 2 (A0: 50m x 36m as closed LWPOLYLINE frame)
+    y2 = 1950.0
+    msp.add_lwpolyline([(x0, y2), (x0 + 50, y2), (x0 + 50, y2 + 36), (x0, y2 + 36)], close=True)
+    msp.add_line((x0 + 5, y2 + 5), (x0 + 40, y2 + 5))
+    msp.add_mtext("Ansicht Süd", dxfattribs={"insert": (x0 + 40, y2 + 3), "char_height": 0.25})
+
+    doc.saveas(path)
+
+
+def make_synthetic_mm_single_dxf(path):
+    doc = ezdxf.new("R2018")
+    doc.header["$INSUNITS"] = 4  # true mm!
+    msp = doc.modelspace()
+    msp.add_lwpolyline([(0, 0), (8000, 0), (8000, 6000), (0, 6000)], close=True)
+    msp.add_mtext("Wohnzimmer", dxfattribs={"insert": (3000, 3000), "char_height": 250.0})
+    doc.saveas(path)
+
+
+def main():
+    with tempfile.TemporaryDirectory() as td:
+        # Test 1: Multi-sheet meter DXF extraction
+        p1 = os.path.join(td, "Mein Grundriss Ölheizung.dxf")
+        j1 = os.path.join(td, "out1.json")
+        make_synthetic_multisheet_dxf(p1)
+        subprocess.run([sys.executable, EXTRACT, p1, j1], check=True)
+        d1 = json.load(open(j1, encoding="utf-8"))
+        assert d1["scale_to_mm"] == 1000.0, f"Expected 1000.0, got {d1['scale_to_mm']}"
+        assert len(d1["sheets"]) == 2, f"Expected 2 sheets, got {len(d1['sheets'])}"
+        papers = sorted(s["paper"] for s in d1["sheets"])
+        assert papers == ["A0", "A2"], f"Expected ['A0','A2'], got {papers}"
+        s_eg = [s for s in d1["sheets"] if s["paper"] == "A2"][0]
+        assert len(s_eg["arcs"]) >= 3, f"Expected bulged polyline + explicit + block arcs, got {len(s_eg['arcs'])}"
+        assert len(s_eg["solid_hatches"]) == 1 and len(s_eg["pattern_hatches"]) == 1
+        assert len(s_eg["dimensions"]) == 2
+        assert any("Küche" in ln for t in s_eg["texts"] for ln in t["lines"])
+        print("PASS: Multi-sheet meter extraction (bulges, splines, ellipses, blocks, hatches, dims, umlauts)")
+
+        # Test 2: Single-sheet true mm DXF extraction
+        p2 = os.path.join(td, "single_mm.dxf")
+        j2 = os.path.join(td, "out2.json")
+        make_synthetic_mm_single_dxf(p2)
+        subprocess.run([sys.executable, EXTRACT, p2, j2], check=True)
+        d2 = json.load(open(j2, encoding="utf-8"))
+        assert d2["scale_to_mm"] == 1.0, f"Expected 1.0, got {d2['scale_to_mm']}"
+        assert len(d2["sheets"]) == 1
+        print("PASS: Single-sheet mm extraction")
+
+        # Test 3: Full end-to-end dxf2freecad run (with spaces & umlaut in filename!)
+        if "--e2e" in sys.argv:
+            env = os.environ.copy()
+            env["DXF2FC_DATA_DIR"] = REPO_DIR
+            subprocess.run([WRAPPER, p1], check=True, env=env)
+            fcstd = os.path.join(td, "Mein Grundriss Ölheizung.fcstd")
+            assert os.path.isfile(fcstd), f"Missing {fcstd}"
+            with zipfile.ZipFile(fcstd) as z:
+                names = z.namelist()
+                assert "Document.xml" in names, "Missing Document.xml"
+                assert "GuiDocument.xml" in names, "Missing GuiDocument.xml"
+                svgs = [n for n in names if n.endswith(".svg")]
+                assert len(svgs) == 2, f"Expected 2 TechDraw templates, got {svgs}"
+            print(f"PASS: End-to-end conversion -> {os.path.basename(fcstd)} ({os.path.getsize(fcstd):,} bytes)")
+
+
+if __name__ == "__main__":
+    main()

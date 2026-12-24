@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  lint-and-checks:
+    name: Lint, Desktop Spec & Repo Hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install desktop-file-utils
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq desktop-file-utils
+
+      - name: Validate shell scripts
+        run: bash -n dxf2freecad install.sh uninstall.sh
+
+      - name: Validate Python syntax
+        run: python3 -m py_compile extract_dxf.py build_freecad.py tests/test_converter.py
+
+      - name: Validate desktop entries
+        run: desktop-file-validate dxf2freecad.desktop Installieren.desktop Deinstallieren.desktop
+
+      - name: Ensure no CAD drawing files are committed
+        run: |
+          if find . -not -path './.git/*' \( -iname '*.dxf' -o -iname '*.dwg' -o -iname '*.fcstd' \) | grep -q .; then
+            echo "ERROR: Found CAD drawing file in repository!"
+            exit 1
+          fi
+
+  debian-trixie-e2e:
+    name: Debian Trixie (FreeCAD 1.0 E2E)
+    runs-on: ubuntu-latest
+    container:
+      image: debian:trixie
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install FreeCAD & ezdxf from Debian repos
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends freecad python3-ezdxf desktop-file-utils ca-certificates
+
+      - name: Test install.sh
+        run: |
+          ./install.sh
+          test -x "$HOME/.local/bin/dxf2freecad"
+          test -f "$HOME/.local/share/applications/dxf2freecad.desktop"
+          desktop-file-validate "$HOME/.local/share/applications/dxf2freecad.desktop"
+          grep -q "image/vnd.dxf=dxf2freecad.desktop" "$HOME/.config/mimeapps.list"
+
+      - name: Run full synthetic DXF -> FCStd E2E test suite
+        run: python3 tests/test_converter.py --e2e
+
+      - name: Test uninstall.sh
+        run: |
+          ./uninstall.sh
+          test ! -e "$HOME/.local/bin/dxf2freecad"
+          test ! -e "$HOME/.local/share/dxf2freecad"
+          test ! -e "$HOME/.local/share/applications/dxf2freecad.desktop"
+
+  fedora-install-and-venv:
+    name: Fedora Latest (Install, Isolated venv & Self-Heal)
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Python, pip & desktop-file-utils
+        run: dnf install -y -q python3 python3-pip desktop-file-utils
+
+      - name: Stub FreeCAD binary for installer & venv test
+        run: printf '#!/bin/sh\nexit 0\n' > /usr/local/bin/freecad && chmod +x /usr/local/bin/freecad
+
+      - name: Test install.sh & isolated venv
+        run: |
+          ./install.sh
+          "$HOME/.local/share/dxf2freecad/venv/bin/python3" -c "import ezdxf; print(ezdxf.__version__)"
+          desktop-file-validate "$HOME/.local/share/applications/dxf2freecad.desktop"
+          grep -q "image/vnd.dxf=dxf2freecad.desktop" "$HOME/.config/mimeapps.list"
+
+      - name: Run synthetic extraction tests inside venv
+        run: "$HOME/.local/share/dxf2freecad/venv/bin/python3" tests/test_converter.py
+
+      - name: Test self-healing venv rebuild after simulated Python upgrade
+        run: |
+          rm -rf "$HOME/.local/share/dxf2freecad/venv"
+          "$HOME/.local/bin/dxf2freecad" /tmp/nonexistent.dxf 2>/dev/null || true
+          "$HOME/.local/share/dxf2freecad/venv/bin/python3" -c "import ezdxf; print('Self-healed:', ezdxf.__version__)"
+
+      - name: Test uninstall.sh
+        run: |
+          ./uninstall.sh
+          test ! -e "$HOME/.local/bin/dxf2freecad"
+          test ! -e "$HOME/.local/share/dxf2freecad"
+          test ! -e "$HOME/.local/share/applications/dxf2freecad.desktop"

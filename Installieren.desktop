@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=DXF zu FreeCAD installieren
+Name[en]=Install DXF to FreeCAD
+Comment=Startet den geführten Installer (ohne Passwort, ohne Terminal)
+Exec=python3 -c "import os,sys; os.execv(os.path.join(os.path.dirname(sys.argv[1]), 'install.sh'), ['install.sh', '--gui'])" %k
+Icon=system-software-install
+Terminal=false
+Categories=Utility;

@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=DXF zu FreeCAD deinstallieren
+Name[en]=Uninstall DXF to FreeCAD
+Comment=Entfernt DXF zu FreeCAD rückstandslos
+Exec=python3 -c "import os,sys; os.execv(os.path.join(os.path.dirname(sys.argv[1]), 'uninstall.sh'), ['uninstall.sh', '--gui'])" %k
+Icon=edit-delete
+Terminal=false
+Categories=Utility;

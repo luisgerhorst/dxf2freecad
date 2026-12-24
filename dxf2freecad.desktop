@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=DXF zu FreeCAD konvertieren
+Name[en]=Convert DXF to FreeCAD
+Comment=Konvertiert eine 2D-DXF-Datei automatisch ohne Dialog in eine native FreeCAD-.fcstd-Datei (inkl. 1:50 TechDraw)
+Exec=dxf2freecad %F
+Icon=org.freecad.FreeCAD
+Terminal=false
+NoDisplay=false
+Categories=Graphics;Engineering;
+MimeType=image/vnd.dxf;application/dxf;application/x-dxf;

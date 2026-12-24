@@ -1,0 +1,127 @@
+#!/usr/bin/env bash
+# dxf2freecad - Silent DXF -> native FreeCAD (.fcstd) converter
+# Supports Fedora, Debian, Ubuntu (Flatpak, native RPM/DEB, or Snap FreeCAD)
+# Usage: dxf2freecad /path/to/plan.dxf [more.dxf ...]
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+DATA_DIR="${DXF2FC_DATA_DIR:-$HOME/.local/share/dxf2freecad}"
+if [[ ! -f "$DATA_DIR/extract_dxf.py" ]]; then
+    DATA_DIR="$SCRIPT_DIR"
+fi
+
+VENV_DIR="$DATA_DIR/venv"
+LOG_FILE="/tmp/dxf2freecad.log"
+
+notify() {
+    if command -v notify-send >/dev/null 2>&1; then
+        notify-send -a "DXF zu FreeCAD" "$1" "$2" >/dev/null 2>&1 || true
+    fi
+}
+
+ensure_python() {
+    # 1. Dedicated self-healing venv (survives Fedora/Debian Python upgrades)
+    if [[ -x "$VENV_DIR/bin/python3" ]] && "$VENV_DIR/bin/python3" -c "import ezdxf" >/dev/null 2>&1; then
+        echo "$VENV_DIR/bin/python3"
+        return 0
+    fi
+    # 2. System/user python3 if ezdxf is installed (e.g. Debian apt package python3-ezdxf)
+    if python3 -c "import ezdxf" >/dev/null 2>&1; then
+        echo "python3"
+        return 0
+    fi
+    # 3. Auto-rebuild venv cleanly (e.g. after a distro upgrade bumped Python 3.x -> 3.y)
+    echo "=== $(date '+%Y-%m-%d %H:%M:%S') : Rebuilding Python venv for $(python3 --version) ===" >>"$LOG_FILE"
+    rm -rf "$VENV_DIR"
+    if python3 -m venv "$VENV_DIR" >>"$LOG_FILE" 2>&1 && "$VENV_DIR/bin/pip" install --quiet --upgrade ezdxf >>"$LOG_FILE" 2>&1; then
+        echo "$VENV_DIR/bin/python3"
+        return 0
+    fi
+    echo "FEHLER: ezdxf konnte nicht geladen werden. Bitte install.sh erneut ausführen." >>"$LOG_FILE"
+    return 1
+}
+
+if [[ $# -lt 1 ]]; then
+    echo "Verwendung: dxf2freecad <datei.dxf> [weitere.dxf ...]" >&2
+    exit 1
+fi
+
+if ! PY_BIN="$(ensure_python)"; then
+    notify "Konvertierung fehlgeschlagen" "Python-Modul ezdxf fehlt. Details: $LOG_FILE"
+    exit 1
+fi
+
+convert_one() {
+    local input="$1"
+    if [[ "$input" == file://* ]]; then
+        input="$("$PY_BIN" -c 'import sys, urllib.parse; print(urllib.parse.unquote(urllib.parse.urlparse(sys.argv[1]).path))' "$input")"
+    fi
+    local abs_in
+    abs_in="$(readlink -f "$input")"
+    if [[ ! -f "$abs_in" ]]; then
+        notify "Konvertierung fehlgeschlagen" "Datei nicht gefunden: $input"
+        return 1
+    fi
+
+    local in_dir base_noext out_fcstd tmp_json
+    in_dir="$(dirname "$abs_in")"
+    base_noext="$(basename "$abs_in")"
+    base_noext="${base_noext%.*}"
+    out_fcstd="$in_dir/${base_noext}.fcstd"
+    tmp_json="$(mktemp /tmp/dxf2fc_XXXXXX.json)"
+
+    notify "Konvertiere DXF…" "$(basename "$abs_in") → ${base_noext}.fcstd"
+    local rc=0
+    {
+        echo "=== $(date '+%Y-%m-%d %H:%M:%S') : $abs_in -> $out_fcstd ==="
+        "$PY_BIN" "$DATA_DIR/extract_dxf.py" "$abs_in" "$tmp_json"
+
+        if command -v flatpak >/dev/null 2>&1 && flatpak info org.freecad.FreeCAD >/dev/null 2>&1; then
+            flatpak run \
+                --env=QT_QPA_PLATFORM=offscreen \
+                --env=DXF2FC_JSON="$tmp_json" \
+                --env=DXF2FC_OUT="$out_fcstd" \
+                --env=DXF2FC_FONT="Arial Narrow" \
+                --filesystem="$in_dir" \
+                --filesystem="$DATA_DIR" \
+                --filesystem=/tmp \
+                org.freecad.FreeCAD "$DATA_DIR/build_freecad.py"
+        elif command -v freecad >/dev/null 2>&1; then
+            QT_QPA_PLATFORM=offscreen \
+            DXF2FC_JSON="$tmp_json" \
+            DXF2FC_OUT="$out_fcstd" \
+            DXF2FC_FONT="Arial Narrow" \
+            freecad "$DATA_DIR/build_freecad.py"
+        elif command -v FreeCAD >/dev/null 2>&1; then
+            QT_QPA_PLATFORM=offscreen \
+            DXF2FC_JSON="$tmp_json" \
+            DXF2FC_OUT="$out_fcstd" \
+            DXF2FC_FONT="Arial Narrow" \
+            FreeCAD "$DATA_DIR/build_freecad.py"
+        elif [[ -x /snap/bin/freecad ]]; then
+            QT_QPA_PLATFORM=offscreen \
+            DXF2FC_JSON="$tmp_json" \
+            DXF2FC_OUT="$out_fcstd" \
+            DXF2FC_FONT="Arial Narrow" \
+            /snap/bin/freecad "$DATA_DIR/build_freecad.py"
+        else
+            echo "FEHLER: FreeCAD nicht gefunden (weder Flatpak org.freecad.FreeCAD noch freecad/FreeCAD im PATH)."
+            exit 1
+        fi
+    } >>"$LOG_FILE" 2>&1 || rc=$?
+    rm -f "$tmp_json"
+
+    if [[ "$rc" -eq 0 ]] && [[ -f "$out_fcstd" ]]; then
+        notify "FreeCAD-Datei erstellt" "${base_noext}.fcstd wurde gespeichert."
+        return 0
+    else
+        notify "Konvertierung fehlgeschlagen" "Details siehe $LOG_FILE"
+        return 1
+    fi
+}
+
+status=0
+for f in "$@"; do
+    convert_one "$f" || status=1
+done
+exit $status
