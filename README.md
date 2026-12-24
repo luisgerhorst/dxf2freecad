@@ -34,9 +34,9 @@ Einfach **`Deinstallieren.desktop`** starten (oder `./uninstall.sh` ausführen).
 
 ---
 
-## DWG → DXF Batch-Export unter macOS Sequoia (AutoCAD 2024 für Mac)
+## DWG → DXF Batch-Export unter macOS Sequoia (AutoCAD LT 2024 / AutoCAD 2024 für Mac)
 
-Wenn Ihre Pläne zunächst als `.dwg` auf einem Mac mit **AutoCAD 2024 für Mac** (macOS Sequoia) vorliegen, exportiert das mitgelieferte Skript **`dwg2dxf-macos.sh`** alle `.dwg`-Dateien eines Ordners **rekursiv** als hochpräzise ASCII-`.dxf`-Dateien (AutoCAD 2018 `AC1032`, 16 Dezimalstellen) **direkt neben die jeweilige `.dwg`-Datei**:
+Wenn Ihre Pläne zunächst als `.dwg` auf einem Mac mit **AutoCAD LT 2024 für Mac** (oder AutoCAD 2024 für Mac) unter `/Applications/Autodesk` (*Programme → Autodesk*) vorliegen, exportiert das mitgelieferte Skript **`dwg2dxf-macos.sh`** alle `.dwg`-Dateien eines Ordners **rekursiv** als hochpräzise ASCII-`.dxf`-Dateien (AutoCAD 2018 `AC1032`, 16 Dezimalstellen) **direkt neben die jeweilige `.dwg`-Datei** — rein über Standard-`.scr`-Befehle (ohne AutoLISP, daher voll kompatibel mit **AutoCAD LT für Mac**):
 
 ```zsh
 # Ordner per macOS-Dialog wählen und AutoCAD automatisch starten:
@@ -51,7 +51,13 @@ Wenn Ihre Pläne zunächst als `.dwg` auf einem Mac mit **AutoCAD 2024 für Mac*
 
 - **Wiederaufsetzbar:** Bereits erzeugte, nicht-leere `.dxf`-Dateien werden automatisch übersprungen (mit `--force` neu exportieren).
 - **Popup-geschützt:** Setzt `FILEDIA 0`, `CMDDIA 0`, `PROXYNOTICE 0`, `DWGCHECK 0`, `EXPERT 5` sowie `FONTALT simplex.shx` und stellt am Ende alle Standardwerte wieder her.
-- **Weitere Optionen:** `-v 2013` / `-v R12` (DXF-Version), `-n` / `--no-launch` (nur `.scr`-Skript für manuellen Aufruf über `SCRIPT` in AutoCAD erzeugen), `-a <Pfad>` (abweichender AutoCAD-Pfad).
+- **Weitere Optionen:** `-v 2013` / `-v R12` (DXF-Version), `-n` / `--no-launch` (nur `.scr`-Skript erzeugen), `-a <Pfad>` (abweichender AutoCAD-Pfad).
+
+**Falls AutoCAD bereits läuft (oder bei `--no-launch`) — Skript manuell in AutoCAD für Mac starten:**
+1. In AutoCAD eine **neue, leere Zeichnung** öffnen (**⌘ + N**). *(Oder einfacher: AutoCAD erst mit **⌘ + Q** schließen und `./dwg2dxf-macos.sh` erneut ausführen — dann startet es vollautomatisch.)*
+2. Unten in das Textfeld der **Befehlszeile** klicken *(falls die Befehlszeile ausgeblendet ist: **⌘ + 3** drücken)*.
+3. **`_SCRIPT`** eintippen und **Enter** drücken *(mit Unterstrich am Anfang — funktioniert in deutscher und englischer AutoCAD-Version)*.
+4. Im sich öffnenden Datei-Fenster **⌘ + Shift + G** drücken (*„Gehe zum Ordner…“*), mit **⌘ + V** den automatisch kopierten Pfad (z. B. `/tmp/dxf2freecad_batch.scr`) einfügen, **Enter** drücken und auf **Öffnen** klicken.
 
 ---
 

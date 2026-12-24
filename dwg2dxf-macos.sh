@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# dwg2dxf-macos.sh - Batch-export all DWG files recursively to DXF via AutoCAD for Mac
-# Designed for macOS Sequoia (macOS 15) with AutoCAD 2024 for Mac (also supports 2023-2026 & LT).
+# dwg2dxf-macos.sh - Batch-export all DWG files recursively to DXF via AutoCAD / AutoCAD LT for Mac
+# Designed for macOS Sequoia (macOS 15) with AutoCAD LT 2024 / AutoCAD 2024 for Mac (also 2023-2026).
+# Uses pure .scr commands (no AutoLISP) so it works identically in AutoCAD LT for Mac and full AutoCAD.
 # Each .dxf is written right next to its .dwg file so it can be converted directly with dxf2freecad.
 #
 # Usage: ./dwg2dxf-macos.sh [options] [folder]
@@ -162,6 +163,39 @@ scr_parent="$(dirname "$SCR_FILE")"
 mkdir -p "$scr_parent"
 SCR_FILE="$(cd "$scr_parent" && pwd)/$(basename "$SCR_FILE")"
 
+resolve_app_executable() {
+    local app="$1"
+    [[ -d "$app" ]] || return 1
+
+    local exe=""
+    if [[ -f "$app/Contents/Info.plist" ]] && [[ -x /usr/libexec/PlistBuddy ]]; then
+        exe="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist" 2>/dev/null || true)"
+        if [[ -n "$exe" && -x "$app/Contents/MacOS/$exe" ]]; then
+            echo "$app/Contents/MacOS/$exe"
+            return 0
+        fi
+    fi
+
+    local cand
+    for cand in "AutoCAD LT" "AutoCAD LT 2024" "AutoCAD" "AutoCAD 2024"; do
+        if [[ -x "$app/Contents/MacOS/$cand" ]]; then
+            echo "$app/Contents/MacOS/$cand"
+            return 0
+        fi
+    done
+
+    # Fallback: first executable directly inside Contents/MacOS
+    if [[ -d "$app/Contents/MacOS" ]]; then
+        for cand in "$app/Contents/MacOS"/*; do
+            if [[ -f "$cand" && -x "$cand" ]]; then
+                echo "$cand"
+                return 0
+            fi
+        done
+    fi
+    return 1
+}
+
 resolve_autocad_bin() {
     local candidate="$1"
     if [[ -n "$candidate" ]]; then
@@ -169,34 +203,38 @@ resolve_autocad_bin() {
             echo "$candidate"
             return 0
         fi
-        if [[ -d "$candidate" ]]; then
-            if [[ -x "$candidate/Contents/MacOS/AutoCAD" ]]; then
-                echo "$candidate/Contents/MacOS/AutoCAD"
-                return 0
-            fi
-            if [[ -x "$candidate/Contents/MacOS/AutoCAD LT" ]]; then
-                echo "$candidate/Contents/MacOS/AutoCAD LT"
-                return 0
-            fi
-        fi
+        resolve_app_executable "$candidate" && return 0
         return 1
     fi
 
-    local paths=(
-        "/Applications/Autodesk/AutoCAD 2024/AutoCAD 2024.app/Contents/MacOS/AutoCAD"
-        "/Applications/Autodesk/AutoCAD 2026/AutoCAD 2026.app/Contents/MacOS/AutoCAD"
-        "/Applications/Autodesk/AutoCAD 2025/AutoCAD 2025.app/Contents/MacOS/AutoCAD"
-        "/Applications/Autodesk/AutoCAD 2023/AutoCAD 2023.app/Contents/MacOS/AutoCAD"
-        "/Applications/Autodesk/AutoCAD LT 2024/AutoCAD LT 2024.app/Contents/MacOS/AutoCAD LT"
-        "/Applications/Autodesk/AutoCAD LT 2026/AutoCAD LT 2026.app/Contents/MacOS/AutoCAD LT"
-        "/Applications/Autodesk/AutoCAD LT 2025/AutoCAD LT 2025.app/Contents/MacOS/AutoCAD LT"
+    local app
+    local preferred_apps=(
+        "/Applications/Autodesk/AutoCAD LT 2024/AutoCAD LT 2024.app"
+        "/Applications/Autodesk/AutoCAD LT 2024.app"
+        "/Applications/Autodesk/AutoCAD 2024/AutoCAD 2024.app"
+        "/Applications/Autodesk/AutoCAD 2024.app"
+        "/Applications/Autodesk/AutoCAD LT 2026/AutoCAD LT 2026.app"
+        "/Applications/Autodesk/AutoCAD LT 2025/AutoCAD LT 2025.app"
+        "/Applications/Autodesk/AutoCAD 2026/AutoCAD 2026.app"
+        "/Applications/Autodesk/AutoCAD 2025/AutoCAD 2025.app"
+        "/Applications/Autodesk/AutoCAD LT 2023/AutoCAD LT 2023.app"
+        "/Applications/Autodesk/AutoCAD 2023/AutoCAD 2023.app"
     )
-    local p
-    for p in "${paths[@]}"; do
-        if [[ -x "$p" ]]; then
-            echo "$p"
+    for app in "${preferred_apps[@]}"; do
+        if resolve_app_executable "$app"; then
             return 0
         fi
+    done
+
+    # Dynamic fallback: scan /Applications/Autodesk (and /Applications) for any AutoCAD*.app bundle
+    local search_root
+    for search_root in "/Applications/Autodesk" "/Applications"; do
+        [[ -d "$search_root" ]] || continue
+        while IFS= read -r -d '' app; do
+            if resolve_app_executable "$app"; then
+                return 0
+            fi
+        done < <(find "$search_root" -maxdepth 2 -type d -iname 'AutoCAD*.app' -print0 2>/dev/null | sort -z)
     done
     return 1
 }
@@ -237,15 +275,22 @@ while IFS= read -r -d '' dwg; do
         continue
     fi
 
+    # Pure .scr (no AutoLISP, so AutoCAD LT for Mac works identically):
+    # After exporting the untouched drawing via _.DXFOUT, place a dummy point in memory
+    # so DBMOD is guaranteed > 0 and _.CLOSE always prompts "Really want to discard..." -> _Y.
+    # The original .dwg on disk is never modified.
     cat <<EOF >> "$SCR_FILE"
 _.OPEN
 "$dwg"
 _.DXFOUT
 "$out_dxf"
-_V
+_Version
 $DXF_VER
 16
-(if (> (getvar "DBMOD") 0) (command "_.CLOSE" "_Y") (command "_.CLOSE"))
+_.POINT
+0,0,0
+_.CLOSE
+_Y
 EOF
     queued=$((queued + 1))
 done < <(find "$SRC_DIR" -type f -iname '*.dwg' ! -name '._*' -print0 | sort -z)
@@ -265,7 +310,10 @@ EOF
 
 if [[ "$AUTO_QUIT" -eq 1 ]]; then
     cat <<'EOF' >> "$SCR_FILE"
-(if (> (getvar "DBMOD") 0) (command "_.QUIT" "_Y") (command "_.QUIT"))
+_.POINT
+0,0,0
+_.QUIT
+_Y
 EOF
 fi
 
@@ -287,37 +335,55 @@ fi
 
 echo "Skript:      $SCR_FILE"
 
-if [[ "$NO_LAUNCH" -eq 1 ]]; then
+print_manual_instructions() {
+    local copied=0
+    if command -v pbcopy >/dev/null 2>&1; then
+        printf '%s' "$SCR_FILE" | pbcopy
+        copied=1
+    fi
     echo ""
-    echo "Nächster Schritt in AutoCAD für Mac:"
-    echo "  1. AutoCAD mit einer leeren neuen Zeichnung öffnen."
-    echo "  2. Befehl SCRIPT eingeben und auswählen: $SCR_FILE"
-    echo "  3. Danach prüfen mit: $0 --verify \"$SRC_DIR\""
+    echo "So starten Sie das Skript in AutoCAD für Mac:"
+    echo "  1. In AutoCAD eine neue, leere Zeichnung öffnen (Cmd+N)."
+    echo "  2. Unten in die Befehlszeile klicken (falls ausgeblendet: Cmd+3 drücken)."
+    echo "  3. _SCRIPT eintippen und Enter drücken."
+    echo "     (Der Unterstrich am Anfang sorgt dafür, dass es auf Deutsch & Englisch klappt.)"
+    echo "  4. Im sich öffnenden Datei-Fenster:"
+    if [[ "$copied" -eq 1 ]]; then
+        echo '     - Cmd+Shift+G drücken („Gehe zum Ordner…“)'
+        echo "     - Cmd+V drücken (Pfad $SCR_FILE liegt bereits in der Zwischenablage)"
+    else
+        echo '     - Cmd+Shift+G drücken („Gehe zum Ordner…“)'
+        echo "     - Diesen Pfad eingeben: $SCR_FILE"
+    fi
+    echo '     - Enter drücken und auf „Öffnen“ klicken — der Export startet sofort.'
+    echo ""
+    echo "Nach Abschluss prüfen mit:"
+    echo "  $0 --verify \"$SRC_DIR\""
+}
+
+if [[ "$NO_LAUNCH" -eq 1 ]]; then
+    print_manual_instructions
     exit 0
 fi
 
 if ! RESOLVED_AUTOCAD="$(resolve_autocad_bin "$AUTOCAD_BIN")"; then
-    echo ""
+    echo "" >&2
     echo "HINWEIS: AutoCAD für Mac wurde nicht automatisch gefunden." >&2
-    echo "Starten Sie AutoCAD manuell (leere Zeichnung), geben Sie SCRIPT ein und wählen Sie:" >&2
-    echo "  $SCR_FILE" >&2
-    echo "Oder übergeben Sie den Pfad per --autocad \"/Pfad/zu/AutoCAD 2024.app\"." >&2
+    echo "(Sie können den Pfad auch direkt angeben: --autocad \"/Pfad/zu/AutoCAD 2024.app\")" >&2
+    print_manual_instructions
     exit 0
 fi
 
-if [[ "$(uname -s)" == "Darwin" ]] && { pgrep -x "AutoCAD" >/dev/null 2>&1 || pgrep -x "AutoCAD LT" >/dev/null 2>&1; }; then
-    if command -v pbcopy >/dev/null 2>&1; then
-        printf '%s' "$SCR_FILE" | pbcopy
+if [[ "$(uname -s)" == "Darwin" ]]; then
+    autocad_proc="$(basename "$RESOLVED_AUTOCAD")"
+    if pgrep -x "$autocad_proc" >/dev/null 2>&1 || pgrep -x "AutoCAD LT" >/dev/null 2>&1 || pgrep -x "AutoCAD" >/dev/null 2>&1; then
+        echo ""
+        echo "AutoCAD läuft bereits."
+        echo "Entweder AutoCAD komplett beenden (Cmd+Q) und dieses Skript für den Vollautomatik-Start"
+        echo "erneut ausführen — oder direkt im laufenden AutoCAD starten:"
+        print_manual_instructions
+        exit 0
     fi
-    echo ""
-    echo "AutoCAD läuft bereits — bitte wählen Sie eine der beiden Optionen:"
-    echo "  A) Im laufenden AutoCAD (in einer leeren Zeichnung) SCRIPT eingeben und diese Datei öffnen:"
-    echo "     $SCR_FILE  (Pfad wurde in die Zwischenablage kopiert)"
-    echo "  B) AutoCAD komplett beenden (Cmd+Q) und dieses Skript erneut starten."
-    echo ""
-    echo "Anschließend Ergebnis prüfen mit:"
-    echo "  $0 --verify \"$SRC_DIR\""
-    exit 0
 fi
 
 echo ""

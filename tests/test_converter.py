@@ -176,8 +176,10 @@ def test_dwg2dxf_macos_script():
         assert f'"{dwg_done}"' not in scr  # non-empty DXF skipped by default
         assert "._Küche_Schnitt" not in scr  # AppleDouble ignored
         assert "PROXYNOTICE\n0\n" in scr and "DWGCHECK\n0\n" in scr
-        assert "_V\n2013\n16\n" in scr
-        assert '_.QUIT' in scr
+        assert "_Version\n2013\n16\n" in scr
+        assert "_.POINT\n0,0,0\n_.CLOSE\n_Y\n" in scr
+        assert "_.POINT\n0,0,0\n_.QUIT\n_Y\n" in scr
+        assert "(if " not in scr  # Must be pure .scr (no AutoLISP) for AutoCAD LT for Mac
 
         # --verify should fail while DXFs are missing/empty
         v_fail = subprocess.run([MACOS_BATCH, "--verify", root], capture_output=True, text=True)
@@ -193,8 +195,11 @@ def test_dwg2dxf_macos_script():
         )
         assert f'"{dwg_done}"' in open(scr_force, encoding="utf-8").read()
 
-        # Stub AutoCAD binary that creates the requested DXF files when invoked with -b <scr>
-        stub = os.path.join(td, "stub_autocad.sh")
+        # Stub AutoCAD LT .app bundle that creates the requested DXF files when invoked with -b <scr>
+        stub_app = os.path.join(td, "AutoCAD LT 2024.app")
+        stub_macos = os.path.join(stub_app, "Contents", "MacOS")
+        os.makedirs(stub_macos)
+        stub = os.path.join(stub_macos, "AutoCAD LT")
         with open(stub, "w", encoding="utf-8") as f:
             f.write(
                 "#!/usr/bin/env bash\n"
@@ -208,7 +213,7 @@ def test_dwg2dxf_macos_script():
         os.chmod(stub, 0o755)
         scr_run = os.path.join(td, "run.scr")
         subprocess.run(
-            [MACOS_BATCH, "-a", stub, "-o", scr_run, root],
+            [MACOS_BATCH, "-a", stub_app, "-o", scr_run, root],
             check=True,
             capture_output=True,
             text=True,
