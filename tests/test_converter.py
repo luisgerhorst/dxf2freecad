@@ -237,7 +237,37 @@ def test_dwg2dxf_macos_script():
             assert os.path.getsize(p[:-4] + ".dxf") > 0, f"Missing DXF next to {p}"
         v_ok = subprocess.run([MACOS_BATCH, "--verify", root], check=True, capture_output=True, text=True)
         assert "4/4" in v_ok.stdout, f"Unexpected verify output: {v_ok.stdout}"
-        print("PASS: macOS AutoCAD batch DXF script (pure-ASCII staging, umlauts/spaces, resumable, force, verify, stub launch)")
+
+        # Edit dwg1 AFTER its .dxf was created -> must export a second file (_2.dxf) without overwriting original!
+        orig_dxf1 = dwg1[:-4] + ".dxf"
+        second_dxf1 = dwg1[:-4] + "_2.dxf"
+        with open(orig_dxf1, "w", encoding="utf-8") as f:
+            f.write("OLD_DXF_CONTENT\n")
+        os.utime(orig_dxf1, (1700000000, 1700000000))
+        os.utime(dwg1, (1700001000, 1700001000))  # dwg1 is newer than orig_dxf1
+
+        # --verify must flag dwg1 as stale before re-export
+        v_stale = subprocess.run([MACOS_BATCH, "--verify", root], capture_output=True, text=True)
+        assert v_stale.returncode == 1 and "VERALTET" in v_stale.stdout
+
+        # Re-run export -> must create _2.dxf and keep original .dxf untouched
+        subprocess.run([MACOS_BATCH, "-a", stub_app, root], check=True, capture_output=True, text=True)
+        assert open(orig_dxf1, encoding="utf-8").read() == "OLD_DXF_CONTENT\n", "Original DXF was overwritten!"
+        assert os.path.getsize(second_dxf1) > 0, f"Missing second DXF: {second_dxf1}"
+        v_ok2 = subprocess.run([MACOS_BATCH, "--verify", root], check=True, capture_output=True, text=True)
+        assert "4/4" in v_ok2.stdout
+
+        # Running again without editing dwg1 must NOT create _3.dxf
+        subprocess.run([MACOS_BATCH, "-a", stub_app, root], check=True, capture_output=True, text=True)
+        assert not os.path.exists(dwg1[:-4] + "_3.dxf"), "Should not create _3.dxf when _2.dxf is already up to date"
+
+        # Editing dwg1 again -> creates _3.dxf
+        os.utime(second_dxf1, (1700001500, 1700001500))
+        os.utime(dwg1, (1700002000, 1700002000))
+        subprocess.run([MACOS_BATCH, "-a", stub_app, root], check=True, capture_output=True, text=True)
+        assert os.path.getsize(dwg1[:-4] + "_3.dxf") > 0, "Expected _3.dxf after second edit"
+
+        print("PASS: macOS AutoCAD batch DXF script (pure-ASCII staging, umlauts/spaces, _2/_3.dxf on newer DWG, verify, stub launch)")
 
 
 if __name__ == "__main__":

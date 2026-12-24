@@ -148,27 +148,59 @@ collect_outputs() {
     return 1
 }
 
+verify_all() {
+    local root="$1"
+    local total=0
+    local missing=0
+    local dwg base cand n ok
+
+    while IFS= read -r -d '' dwg; do
+        total=$((total + 1))
+        base="${dwg%.*}"
+        cand="${base}.dxf"
+        if [[ ! -s "$cand" ]]; then
+            echo "FEHLT/LEER: $dwg"
+            missing=$((missing + 1))
+            continue
+        fi
+        if [[ ! "$dwg" -nt "$cand" ]]; then
+            continue
+        fi
+        # DWG is newer than base .dxf: check if a newer _2.dxf, _3.dxf, ... already exists
+        ok=0
+        n=2
+        while [[ -e "${base}_${n}.dxf" ]]; do
+            cand="${base}_${n}.dxf"
+            if [[ -s "$cand" && ! "$dwg" -nt "$cand" ]]; then
+                ok=1
+                break
+            fi
+            n=$((n + 1))
+        done
+        if [[ "$ok" -eq 0 ]]; then
+            echo "VERALTET (DWG neuer als DXF): $dwg"
+            missing=$((missing + 1))
+        fi
+    done < <(find "$root" -type f -iname '*.dwg' ! -name '._*' -print0 | sort -z)
+
+    echo "Prüfung abgeschlossen: $((total - missing))/$total DWG-Dateien haben eine aktuelle .dxf-Datei."
+    if [[ "$missing" -gt 0 ]]; then
+        return 1
+    fi
+    return 0
+}
+
 if [[ -n "$COLLECT_DIR" ]]; then
-    collect_outputs "$COLLECT_DIR"
-    rc=$?
     if [[ -n "$SRC_DIR" && -d "$SRC_DIR" ]]; then
         SRC_DIR="$(cd "$SRC_DIR" && pwd)"
     elif [[ -f "$COLLECT_DIR/src_dir.txt" ]]; then
         SRC_DIR="$(cat "$COLLECT_DIR/src_dir.txt")"
     fi
+    rc=0
+    collect_outputs "$COLLECT_DIR" || rc=$?
     if [[ -n "$SRC_DIR" && -d "$SRC_DIR" ]]; then
-        # Verify all DWGs if source dir is known
-        total=0
-        miss=0
-        while IFS= read -r -d '' dwg; do
-            total=$((total + 1))
-            if [[ ! -s "${dwg%.*}.dxf" ]]; then
-                echo "FEHLT/LEER: $dwg"
-                miss=$((miss + 1))
-            fi
-        done < <(find "$SRC_DIR" -type f -iname '*.dwg' ! -name '._*' -print0 | sort -z)
-        echo "Prüfung abgeschlossen: $((total - miss))/$total DWG-Dateien haben eine gültige .dxf-Datei."
-        [[ "$miss" -eq 0 ]] && exit 0 || exit 1
+        verify_all "$SRC_DIR"
+        exit $?
     fi
     exit "$rc"
 fi
@@ -193,26 +225,33 @@ fi
 
 SRC_DIR="$(cd "$SRC_DIR" && pwd)"
 
-verify_all() {
-    local root="$1"
-    local total=0
-    local missing=0
-    local dwg out_dxf
+resolve_target_dxf() {
+    local dwg="$1"
+    local base="${dwg%.*}"
+    local cand="${base}.dxf"
 
-    while IFS= read -r -d '' dwg; do
-        total=$((total + 1))
-        out_dxf="${dwg%.*}.dxf"
-        if [[ ! -s "$out_dxf" ]]; then
-            echo "FEHLT/LEER: $dwg"
-            missing=$((missing + 1))
-        fi
-    done < <(find "$root" -type f -iname '*.dwg' ! -name '._*' -print0 | sort -z)
+    if [[ "$FORCE" -eq 1 || ! -s "$cand" ]]; then
+        echo "$cand"
+        return 0
+    fi
 
-    echo "Prüfung abgeschlossen: $((total - missing))/$total DWG-Dateien haben eine gültige .dxf-Datei."
-    if [[ "$missing" -gt 0 ]]; then
+    if [[ ! "$dwg" -nt "$cand" ]]; then
         return 1
     fi
-    return 0
+
+    # Base .dxf exists, but .dwg was edited afterwards -> export to a second file (_2.dxf, _3.dxf, ...)
+    local n=2
+    while true; do
+        cand="${base}_${n}.dxf"
+        if [[ ! -s "$cand" ]]; then
+            echo "$cand"
+            return 0
+        fi
+        if [[ ! "$dwg" -nt "$cand" ]]; then
+            return 1
+        fi
+        n=$((n + 1))
+    done
 }
 
 if [[ "$VERIFY_ONLY" -eq 1 ]]; then
@@ -349,14 +388,17 @@ EOF
 
 total=0
 queued=0
+updated=0
 skipped=0
 
 while IFS= read -r -d '' dwg; do
     total=$((total + 1))
-    out_dxf="${dwg%.*}.dxf"
-    if [[ "$FORCE" -eq 0 && -s "$out_dxf" ]]; then
+    if ! out_dxf="$(resolve_target_dxf "$dwg")"; then
         skipped=$((skipped + 1))
         continue
+    fi
+    if [[ "$out_dxf" != "${dwg%.*}.dxf" ]]; then
+        updated=$((updated + 1))
     fi
 
     queued=$((queued + 1))
@@ -411,7 +453,11 @@ fi
 
 echo "Ordner:      $SRC_DIR"
 echo "DXF-Version: $DXF_VER (ASCII, 16 Dezimalstellen)"
-echo "Gefunden:    $total DWG-Dateien ($queued zum Export vorgemerkt, $skipped bereits vorhanden)"
+if [[ "$updated" -gt 0 ]]; then
+    echo "Gefunden:    $total DWG-Dateien ($queued zum Export vorgemerkt, davon $updated als _2/_3.dxf wegen neuerer DWG; $skipped aktuell)"
+else
+    echo "Gefunden:    $total DWG-Dateien ($queued zum Export vorgemerkt, $skipped bereits aktuell)"
+fi
 
 if [[ "$total" -eq 0 ]]; then
     echo "Keine .dwg-Dateien in $SRC_DIR gefunden."

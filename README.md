@@ -50,7 +50,7 @@ Wenn Ihre Pläne zunächst als `.dwg` auf einem Mac mit **AutoCAD LT 2024 für M
 ```
 
 - **Umlaut- & leerzeichensicher:** AutoCADs `.scr`-Parser verträgt auf macOS oft keine UTF-8-Umlaute (`ä/ö/ü/ß`) oder Leerzeichen in Dateipfaden. `dwg2dxf-macos.sh` arbeitet daher automatisch mit reinen ASCII-Arbeitskopien unter `/private/tmp` (per APFS-Zero-Copy-Klon) und verschiebt alle erzeugten `.dxf`-Dateien danach exakt neben die Original-`.dwg`-Dateien.
-- **Wiederaufsetzbar:** Bereits erzeugte, nicht-leere `.dxf`-Dateien werden automatisch übersprungen (mit `--force` neu exportieren).
+- **Wiederaufsetzbar & Änderungserkennung:** Bereits aktuelle `.dxf`-Dateien werden übersprungen. Wurde eine `.dwg` jedoch **nach** dem Erstellen der vorhandenen `.dxf` bearbeitet, bleibt die alte `.dxf` erhalten und das Skript exportiert automatisch eine zweite Datei (`Name_2.dxf`, bei weiteren Änderungen `Name_3.dxf`, …). Mit `--force` wird stattdessen direkt neu exportiert.
 - **Popup-geschützt:** Setzt `FILEDIA 0`, `CMDDIA 0`, `PROXYNOTICE 0`, `DWGCHECK 0`, `EXPERT 5` sowie `FONTALT simplex.shx` und stellt am Ende alle Standardwerte wieder her.
 - **Weitere Optionen:** `-v 2013` / `-v R12` (DXF-Version), `-n` / `--no-launch` (nur Staging + `.scr`-Skript erzeugen, danach mit `--collect <Staging-Ordner>` einsammeln), `-a <Pfad>` (abweichender AutoCAD-Pfad).
 
